@@ -1,49 +1,76 @@
 import os
-import json
-import csv
-import datetime
+import zipfile
 
-def collect_repo_metadata(repo_path="."):
-    """Collect basic metadata about the repository."""
-    metadata = {
-        "repository_name": os.path.basename(os.path.abspath(repo_path)),
-        "primary_language": "Python",
-        "total_files": 0,
-        "total_size_bytes": 0,
-        "file_details": [],
-        "generated_at": datetime.datetime.now().isoformat()
-    }
+from flask import Flask, render_template, request, redirect, flash
 
-    for root, _, files in os.walk(repo_path):
-        for file in files:
-            if file.endswith(".py"):
-                file_path = os.path.join(root, file)
-                size = os.path.getsize(file_path)
-                metadata["total_files"] += 1
-                metadata["total_size_bytes"] += size
-                metadata["file_details"].append({
-                    "file_name": file,
-                    "path": file_path,
-                    "size_bytes": size
-                })
-    return metadata
+import config
+
+app = Flask(__name__)
+
+app.config["UPLOAD_FOLDER"] = config.UPLOAD_FOLDER
+app.config["MAX_CONTENT_LENGTH"] = config.MAX_CONTENT_LENGTH
+app.secret_key = config.SECRET_KEY
 
 
-def export_metadata(metadata):
-    """Export metadata to CSV and JSON files."""
-    # JSON output
-    with open("metadata.json", "w", encoding="utf-8") as json_file:
-        json.dump(metadata, json_file, indent=4)
+# Create folders automatically
+os.makedirs(config.UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(config.EXTRACT_FOLDER, exist_ok=True)
+os.makedirs(config.REPORT_FOLDER, exist_ok=True)
 
-    # CSV output
-    with open("report.csv", "w", newline="", encoding="utf-8") as csv_file:
-        writer = csv.writer(csv_file)
-        writer.writerow(["File Name", "Path", "Size (bytes)"])
-        for item in metadata["file_details"]:
-            writer.writerow([item["file_name"], item["path"], item["size_bytes"]])
+
+def allowed_file(filename):
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in config.ALLOWED_EXTENSIONS
+
+
+@app.route("/")
+def home():
+    return render_template("index.html")
+
+
+@app.route("/upload")
+def upload_page():
+    return render_template("upload.html")
+
+
+@app.route("/upload", methods=["POST"])
+def upload():
+
+    if "file" not in request.files:
+        flash("No file selected.")
+        return redirect(request.url)
+
+    file = request.files["file"]
+
+    if file.filename == "":
+        flash("Please choose a ZIP file.")
+        return redirect(request.url)
+
+    if not allowed_file(file.filename):
+        flash("Only ZIP files are allowed.")
+        return redirect(request.url)
+
+    save_path = os.path.join(
+        config.UPLOAD_FOLDER,
+        file.filename
+    )
+
+    file.save(save_path)
+
+    extract_folder = os.path.join(
+        config.EXTRACT_FOLDER,
+        file.filename.replace(".zip", "")
+    )
+
+    os.makedirs(extract_folder, exist_ok=True)
+
+    with zipfile.ZipFile(save_path, "r") as zip_ref:
+        zip_ref.extractall(extract_folder)
+
+    return render_template(
+        "success.html",
+        folder=extract_folder
+    )
 
 
 if __name__ == "__main__":
-    repo_metadata = collect_repo_metadata(".")
-    export_metadata(repo_metadata)
-    print("✅ Metadata analysis complete — 'report.csv' and 'metadata.json' generated.")
+    app.run(debug=True)
